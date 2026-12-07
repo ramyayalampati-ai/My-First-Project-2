@@ -1,0 +1,230 @@
+# ASSIGNMENT MANAGEMENT SYSTEM - Desktop Version (No Server, No Warning)
+# Python Tkinter + SQLite - Works directly on Laptop
+
+import tkinter as tk
+from tkinter import ttk, messagebox
+import sqlite3
+
+DB = "assignment.db"
+
+def get_db():
+    conn = sqlite3.connect(DB)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def init_db():
+    conn = get_db()
+    conn.execute('''CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE, password TEXT, role TEXT, name TEXT)''')
+    conn.execute('''CREATE TABLE IF NOT EXISTS assignments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT, subject TEXT, class_name TEXT,
+        description TEXT, max_marks INTEGER, deadline TEXT, faculty TEXT)''')
+    conn.execute('''CREATE TABLE IF NOT EXISTS submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        assignment_id INTEGER, student TEXT, content TEXT,
+        marks INTEGER DEFAULT -1, feedback TEXT DEFAULT '')''')
+    conn.commit()
+    cur = conn.execute("SELECT COUNT(*) FROM users")
+    if cur.fetchone()[0] == 0:
+        users = [
+            ('admin','admin123','Admin','Admin User'),
+            ('faculty','fac123','Faculty','Dr. Priya Sharma'),
+            ('student','stu123','Student','Aarav Kumar'),
+            ('hod','hod123','HOD','Dr. Ramesh - HOD'),
+        ]
+        conn.executemany("INSERT INTO users VALUES (NULL,?,?,?,?)", users)
+        conn.execute("INSERT INTO assignments VALUES (NULL,?,?,?,?,?,?,?)",
+            ('Python - DBMS Project','Software Engineering','CSM - Section 23',
+             'Create ER Diagram and Database Design', 50, '2026-11-30', 'Dr. Priya Sharma'))
+        conn.commit()
+    conn.close()
+
+init_db()
+
+def calc_percent(marks, max_marks):
+    if max_marks == 0: return 0
+    return round((marks/max_marks)*100, 2)
+
+def get_status(p):
+    if p >= 90: return "Excellent Performance"
+    if p >= 75: return "Very Good"
+    if p >= 60: return "Good"
+    if p >= 40: return "Average"
+    return "Needs Improvement"
+
+current_user = {}
+current_role = ""
+current_name = ""
+
+# ---------- MAIN WINDOW ----------
+root = tk.Tk()
+root.title("Assignment Management System")
+root.geometry("900x600")
+root.configure(bg="#f0f0f0")
+
+# ---------- FRAMES ----------
+login_frame = tk.Frame(root, bg="white", padx=30, pady=30)
+main_frame = tk.Frame(root, bg="#f0f0f0")
+
+def show_login():
+    main_frame.pack_forget()
+    login_frame.pack(expand=True)
+
+def show_main():
+    login_frame.pack_forget()
+    main_frame.pack(fill="both", expand=True)
+    refresh_assignments()
+    refresh_my_marks()
+
+# ---------- LOGIN ----------
+tk.Label(login_frame, text="📚 Assignment Management System", font=("Arial", 18, "bold"), bg="white").pack()
+tk.Label(login_frame, text="Login - Faculty / Student / HOD / Admin", bg="white").pack(pady=5)
+
+tk.Label(login_frame, text="Username", bg="white").pack(anchor="w")
+user_entry = tk.Entry(login_frame, width=40, font=("Arial", 12))
+user_entry.pack()
+tk.Label(login_frame, text="Password", bg="white").pack(anchor="w", pady=(10,0))
+pass_entry = tk.Entry(login_frame, width=40, show="*", font=("Arial", 12))
+pass_entry.pack()
+
+tk.Label(login_frame, text="Demo: admin/admin123 | faculty/fac123 | student/stu123 | hod/hod123", bg="white", fg="gray", font=("Arial", 9)).pack(pady=10)
+
+def do_login():
+    global current_user, current_role, current_name
+    u = user_entry.get(); p = pass_entry.get()
+    conn = get_db()
+    user = conn.execute("SELECT * FROM users WHERE username=? AND password=?", (u,p)).fetchone()
+    conn.close()
+    if user:
+        current_user = user['username']; current_role = user['role']; current_name = user['name']
+        welcome_label.config(text=f"Welcome, {current_name} - {current_role}")
+        show_main()
+    else:
+        messagebox.showerror("Error", "Invalid username/password!")
+
+tk.Button(login_frame, text="LOGIN", bg="#007bff", fg="white", font=("Arial", 12, "bold"), width=20, command=do_login).pack(pady=10)
+
+# ---------- MAIN DASHBOARD ----------
+top = tk.Frame(main_frame, bg="#007bff", pady=10)
+top.pack(fill="x")
+welcome_label = tk.Label(top, text="", bg="#007bff", fg="white", font=("Arial", 13, "bold"))
+welcome_label.pack(side="left", padx=10)
+tk.Button(top, text="Logout", bg="white", command=show_login).pack(side="right", padx=10)
+
+# Create Assignment - Faculty/Admin/HOD
+create_frame = tk.LabelFrame(main_frame, text="Create New Assignment (Faculty/Admin)", padx=10, pady=10)
+create_frame.pack(fill="x", padx=10, pady=10)
+
+tk.Label(create_frame, text="Title").grid(row=0, column=0, sticky="w")
+title_e = tk.Entry(create_frame, width=30); title_e.grid(row=0, column=1)
+tk.Label(create_frame, text="Subject").grid(row=0, column=2, sticky="w")
+subj_e = tk.Entry(create_frame, width=20); subj_e.grid(row=0, column=3)
+tk.Label(create_frame, text="Max Marks").grid(row=1, column=0, sticky="w")
+marks_e = tk.Entry(create_frame, width=30); marks_e.grid(row=1, column=1); marks_e.insert(0, "50")
+tk.Label(create_frame, text="Deadline").grid(row=1, column=2, sticky="w")
+dead_e = tk.Entry(create_frame, width=20); dead_e.grid(row=1, column=3); dead_e.insert(0, "2026-11-30")
+tk.Label(create_frame, text="Description").grid(row=2, column=0, sticky="w")
+desc_e = tk.Entry(create_frame, width=70); desc_e.grid(row=2, column=1, columnspan=3, pady=5)
+
+def create_assignment():
+    if current_role not in ['Faculty','Admin','HOD']:
+        messagebox.showwarning("Denied", "Only Faculty/Admin/HOD can create!")
+        return
+    if not title_e.get():
+        messagebox.showwarning("Error", "Enter Title!"); return
+    conn = get_db()
+    conn.execute("INSERT INTO assignments VALUES (NULL,?,?,?,?,?,?,?)",
+        (title_e.get(), subj_e.get() or "Software Engineering", "CSM - Section 23",
+         desc_e.get(), int(marks_e.get() or 50), dead_e.get(), current_name))
+    conn.commit(); conn.close()
+    messagebox.showinfo("Success", "Assignment Created & Published!")
+    title_e.delete(0, tk.END); desc_e.delete(0, tk.END)
+    refresh_assignments()
+
+tk.Button(create_frame, text="+ Create Assignment", bg="#28a745", fg="white", command=create_assignment).grid(row=3, column=0, columnspan=4, pady=5)
+
+# Assignment List
+tk.Label(main_frame, text="All Assignments", font=("Arial", 12, "bold"), bg="#f0f0f0").pack(anchor="w", padx=10)
+cols = ("ID","Title","Subject","Max","Deadline","Faculty")
+tree = ttk.Treeview(main_frame, columns=cols, show="headings", height=6)
+for c in cols: tree.heading(c, text=c)
+tree.column("ID", width=40); tree.column("Title", width=200)
+tree.pack(fill="x", padx=10)
+
+def refresh_assignments():
+    for i in tree.get_children(): tree.delete(i)
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM assignments").fetchall()
+    conn.close()
+    for r in rows:
+        tree.insert("", "end", values=(r['id'], r['title'], r['subject'], r['max_marks'], r['deadline'], r['faculty']))
+
+# Submit + Evaluate Frame
+bottom = tk.Frame(main_frame, bg="#f0f0f0")
+bottom.pack(fill="x", padx=10, pady=10)
+
+submit_frame = tk.LabelFrame(bottom, text="Student - Submit Assignment", padx=10, pady=10)
+submit_frame.pack(side="left", fill="both", expand=True, padx=5)
+tk.Label(submit_frame, text="Assignment ID").pack(anchor="w")
+sub_id_e = tk.Entry(submit_frame, width=20); sub_id_e.pack(anchor="w")
+tk.Label(submit_frame, text="Your Answer").pack(anchor="w")
+sub_content = tk.Text(submit_frame, height=3, width=35); sub_content.pack()
+
+def submit_assignment():
+    try: aid = int(sub_id_e.get())
+    except: messagebox.showerror("Error","Enter valid Assignment ID"); return
+    conn = get_db()
+    conn.execute("INSERT INTO submissions VALUES (NULL,?,?,?,?, -1, '')", (aid, current_user, sub_content.get("1.0", tk.END)))
+    conn.commit(); conn.close()
+    messagebox.showinfo("Success", "Assignment Submitted Successfully!")
+    refresh_assignments()
+
+tk.Button(submit_frame, text="Submit Assignment", bg="#007bff", fg="white", command=submit_assignment).pack(pady=5)
+
+eval_frame = tk.LabelFrame(bottom, text="Faculty - Evaluate (Marks & Feedback)", padx=10, pady=10)
+eval_frame.pack(side="left", fill="both", expand=True, padx=5)
+tk.Label(eval_frame, text="Submission ID (see list below)").pack(anchor="w")
+eval_sub_id = tk.Entry(eval_frame, width=20); eval_sub_id.pack(anchor="w")
+tk.Label(eval_frame, text="Marks").pack(anchor="w")
+eval_marks = tk.Entry(eval_frame, width=20); eval_marks.pack(anchor="w")
+tk.Label(eval_frame, text="Feedback").pack(anchor="w")
+eval_fb = tk.Entry(eval_frame, width=35); eval_fb.pack(anchor="w")
+
+def evaluate():
+    try:
+        sid = int(eval_sub_id.get()); m = int(eval_marks.get())
+    except: messagebox.showerror("Error","Enter Submission ID and Marks"); return
+    conn = get_db()
+    conn.execute("UPDATE submissions SET marks=?, feedback=? WHERE id=?", (m, eval_fb.get(), sid))
+    conn.commit(); conn.close()
+    messagebox.showinfo("Success", "Marks Updated! Formula: Percentage = (Marks/Max) x 100")
+    refresh_my_marks()
+
+tk.Button(eval_frame, text="Evaluate & Save Marks", bg="#28a745", fg="white", command=evaluate).pack(pady=5)
+
+# Submissions / Marks Table
+tk.Label(main_frame, text="Submissions & Marks Report", font=("Arial", 12, "bold"), bg="#f0f0f0").pack(anchor="w", padx=10)
+cols2 = ("Sub ID","Assign ID","Student","Marks","Max","Percentage","Status","Feedback")
+tree2 = ttk.Treeview(main_frame, columns=cols2, show="headings", height=5)
+for c in cols2: tree2.heading(c, text=c)
+tree2.pack(fill="x", padx=10, pady=5)
+
+def refresh_my_marks():
+    for i in tree2.get_children(): tree2.delete(i)
+    conn = get_db()
+    rows = conn.execute("SELECT s.*, a.max_marks, a.title FROM submissions s JOIN assignments a ON s.assignment_id=a.id").fetchall()
+    conn.close()
+    for r in rows:
+        if r['marks'] >= 0:
+            per = calc_percent(r['marks'], r['max_marks'])
+            status = get_status(per)
+        else:
+            per = "Pending"; status = "Waiting"
+        tree2.insert("", "end", values=(r['id'], r['assignment_id'], r['student'], r['marks'] if r['marks']>=0 else "Pending", r['max_marks'], f"{per}%" if r['marks']>=0 else "Pending", status, r['feedback']))
+
+show_login()
+root.mainloop()
+
+  
